@@ -749,6 +749,36 @@ class FallTemplateBot2026(ForecastBot):
         )
 
 
+
+def build_bot(
+    publish_to_metaculus: bool,
+    folder_to_save_reports_to: str | None,
+    skip_previously_forecasted_questions: bool = True,
+) -> FallTemplateBot2026:
+    """The bot configuration used everywhere (tournament runs and the DOR-7
+    benchmark), so a benchmark always measures the same bot that competes."""
+    return FallTemplateBot2026(
+        research_reports_per_question=1,
+        predictions_per_research_report=5,
+        use_research_summary_to_forecast=False,
+        publish_reports_to_metaculus=publish_to_metaculus,
+        folder_to_save_reports_to=folder_to_save_reports_to,
+        skip_previously_forecasted_questions=skip_previously_forecasted_questions,
+        extra_metadata_in_explanation=True,
+        llms={
+            "default": GeneralLlm(
+                model="openrouter/google/gemini-3.7-flash",
+                temperature=0.3,
+                timeout=120,
+                allowed_tries=5,  # DOR-3: more retries (with backoff) for 429 errors
+            ),
+            "summarizer": "openrouter/openai/gpt-4o-mini",
+            "researcher": "openrouter/perplexity/sonar",
+            "parser": "openrouter/openai/gpt-4o-mini",
+        },
+    )
+
+
 if __name__ == "__main__":
     logging.basicConfig(
         level=logging.INFO,
@@ -770,28 +800,9 @@ if __name__ == "__main__":
     publish_to_metaculus = True
     print_startup_banner(run_mode, will_publish=publish_to_metaculus)
 
-    # Configure the bot. The `llms=` block below is commented out to use
-    # whichever default models forecasting-tools picks based on your env vars;
-    # uncomment and edit to pin specific models.
-    template_bot = FallTemplateBot2026(
-        research_reports_per_question=1,
-        predictions_per_research_report=5,
-        use_research_summary_to_forecast=False,
-        publish_reports_to_metaculus=publish_to_metaculus,
+    template_bot = build_bot(
+        publish_to_metaculus=publish_to_metaculus,
         folder_to_save_reports_to=REPORTS_FOLDER,  # DOR-4: raw JSON of each run
-        skip_previously_forecasted_questions=True,
-        extra_metadata_in_explanation=True,
-        llms={
-            "default": GeneralLlm(
-                model="openrouter/google/gemini-3.7-flash",
-                temperature=0.3,
-                timeout=120,
-                allowed_tries=5,  # DOR-3: more retries (with backoff) for 429 errors
-            ),
-            "summarizer": "openrouter/openai/gpt-4o-mini",
-            "researcher": "openrouter/perplexity/sonar",
-            "parser": "openrouter/openai/gpt-4o-mini",
-        },
     )
 
     # Per-mode tournament URL shown in the summary banner footer. These

@@ -1,0 +1,60 @@
+name: Benchmark
+
+# DOR-7: measure the bot against the Metaculus community prediction on open
+# main-site binary questions (tournament questions excluded). Nothing is
+# published to Metaculus. Started by hand only.
+on:
+  workflow_dispatch:
+    inputs:
+      num_questions:
+        description: "Number of questions (ignored if a questions file is given)"
+        default: "50"
+      copies:
+        description: "Identical bot copies (2 = A/A test)"
+        default: "2"
+      questions_file:
+        description: "Optional: reuse a saved question set (path in the repo)"
+        default: ""
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  benchmark_job:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.13.1"
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Run benchmark
+        run: |
+          uv run python benchmark.py \
+            --num-questions "${{ github.event.inputs.num_questions }}" \
+            --copies "${{ github.event.inputs.copies }}" \
+            --questions-file "${{ github.event.inputs.questions_file }}"
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          ASKNEWS_CLIENT_ID: ${{ secrets.ASKNEWS_CLIENT_ID }}
+          ASKNEWS_SECRET: ${{ secrets.ASKNEWS_SECRET }}
+
+      # Results (summary.md, results.csv, questions.json, raw reports),
+      # downloadable from the run page for 90 days. Runs even if the benchmark failed.
+      - name: Upload benchmark results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dorka-benchmark-${{ github.run_number }}
+          path: benchmarks/
+          if-no-files-found: ignore
+          retention-days: 90
