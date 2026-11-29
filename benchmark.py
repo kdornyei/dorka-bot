@@ -33,9 +33,10 @@ import logging
 import math
 import os
 import statistics
-from datetime import datetime, timezone
+from collections import Counter
+from datetime import datetime, timedelta, timezone
 
-from forecasting_tools import BinaryQuestion, BinaryReport, MetaculusApi
+from forecasting_tools import ApiFilter, BinaryQuestion, BinaryReport, MetaculusApi
 from forecasting_tools.ai_models.resource_managers.monetary_cost_manager import (
     MonetaryCostManager,
 )
@@ -57,17 +58,56 @@ def is_tournament_question(question: BinaryQuestion) -> bool:
 
 
 def pick_questions(num_questions: int) -> list[BinaryQuestion]:
-    # Ask for extra questions, because some are removed as tournament questions.
-    candidates = MetaculusApi.get_benchmark_questions(
-        num_of_questions_to_return=num_questions * 2,
-        error_if_question_target_missed=False,
+    """
+    Own question filter instead of MetaculusApi.get_benchmark_questions.
+
+    The library version also requires include_bots_in_aggregates == False.
+    If the API does not send that field, every question is dropped (this is
+    what happened in the first benchmark run: 0 questions). Here that filter
+    is left out, and the reason for every dropped question is logged.
+    """
+    api_filter = ApiFilter(
+        allowed_statuses=["open"],
+        allowed_types=["binary"],
+        num_forecasters_gte=30,
+        open_time_gt=datetime.now(timezone.utc) - timedelta(days=365),
+        group_question_mode="exclude",
     )
-    kept = [q for q in candidates if not is_tournament_question(q)]
-    removed = len(candidates) - len(kept)
+    # Ask for extra questions, because some are removed below.
+    candidates = asyncio.run(
+        MetaculusApi.get_questions_matching_filter(
+            api_filter,
+            num_questions=num_questions * 3,
+            randomly_sample=True,
+            error_if_question_target_missed=False,
+        )
+    )
+    candidates = [q for q in candidates if isinstance(q, BinaryQuestion)]
+
+    no_community = [q for q in candidates if q.community_prediction_at_access_time is None]
+    tournament = [
+        q
+        for q in candidates
+        if q.community_prediction_at_access_time is not None and is_tournament_question(q)
+    ]
+    kept = [
+        q
+        for q in candidates
+        if q.community_prediction_at_access_time is not None and not is_tournament_question(q)
+    ]
+    bots_field = Counter(str(q.includes_bots_in_aggregates) for q in candidates)
     logger.info(
         f"Benchmark questions: {len(candidates)} candidates, "
-        f"{removed} tournament questions removed, using {min(num_questions, len(kept))}"
+        f"{len(no_community)} removed (no community prediction), "
+        f"{len(tournament)} removed (tournament question), "
+        f"{len(kept)} kept, using {min(num_questions, len(kept))}. "
+        f"include_bots_in_aggregates values: {dict(bots_field)}"
     )
+    if not kept:
+        raise RuntimeError(
+            "No benchmark questions left after filtering - nothing to measure. "
+            "See the log line above for the reasons."
+        )
     return kept[:num_questions]
 
 
